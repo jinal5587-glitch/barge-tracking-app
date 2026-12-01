@@ -1,5 +1,6 @@
 import streamlit as st
-import sqlite3
+import pandas as pd
+import requests
 from datetime import date
 
 # --- Login ---
@@ -12,50 +13,26 @@ if not st.session_state.login:
     if st.button("Login"):
         if password == "Theme@123":
             st.session_state.login = True
-            st.success("Welcome! 🎉")
             st.rerun()
         else:
             st.error("Wrong Password..Please try again..!!")
-    st.stop()  # Yaha ruk jao, aage mat jao
-
-DB_NAME = "tracking.db"
-
-def init_db():
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS barge_tracking (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            barge_name TEXT NOT NULL,
-            status TEXT NOT NULL,
-            current_location TEXT NOT NULL,
-            updated_date TEXT NOT NULL
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-def add_record(barge_name, status, location, updated_date):
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute("INSERT INTO barge_tracking (barge_name, status, current_location, updated_date) VALUES (?, ?, ?, ?)",
-                   (barge_name, status, location, str(updated_date)))
-    conn.commit()
-    conn.close()
-
-def get_all_records():
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute("SELECT barge_name, status, current_location, updated_date FROM barge_tracking ORDER BY id DESC")
-    rows = cursor.fetchall()
-    conn.close()
-    return rows
-
-init_db()
+    st.stop()
 
 st.set_page_config(page_title="Barge Tracking System", layout="wide")
 st.title("🚢 Barge Fleet Tracking System")
 st.write("Monitor real-time status, location and operations of your entire fleet.")
+
+API_URL = "https://sheetdb.io/api/v1/s6yu4vyyfkyun"
+
+def get_all_records():
+    try:
+        r = requests.get(API_URL)
+        data = r.json()
+        if not data:
+            return pd.DataFrame(columns=["barge_name","status","current_location","updated_date"])
+        return pd.DataFrame(data)
+    except:
+        return pd.DataFrame(columns=["barge_name","status","current_location","updated_date"])
 
 # --- Form ---
 st.subheader("Update Vessel Status")
@@ -69,54 +46,33 @@ with st.form("tracking_form", clear_on_submit=True):
         if not barge_name or not location:
             st.warning("Please enter Barge Name and Location.")
         else:
-            add_record(barge_name, status, location, updated_date)
-            st.success("Vessel status updated successfully.")
+            payload = {"data": [{"barge_name": barge_name, "status": status, "current_location": location, "updated_date": str(updated_date)}]}
+            res = requests.post(API_URL, json=payload)
+            if res.status_code in [200, 201]:
+                st.success("Vessel status updated successfully.")
+                st.rerun()
+            else:
+                st.error("Save nahi hua, fir try karo!")
 
-# --- Table ---
-st.subheader("Fleet Overview")
-rows = get_all_records()
-if rows:
-    st.table(rows)
-else:
-    st.info("No records found. Please add a vessel status above.")
-
-
-# --- Search & Filter ---
-st.subheader("Fleet Overview")
-
+# --- Table + Search ---
+df = get_all_records()
+st.subheader("Fleet search/filter")
 search = st.text_input("Search Vessel", placeholder="Search by Barge Name or Location...")
 status_filter = st.selectbox("Filter by Status", ["All", "Loading", "Sailing", "Unloading", "Idle", "Maintenance"])
 
-rows = get_all_records()
-
-# Search lagao
-if search:
-    rows = [r for r in rows if search.lower() in r[0].lower() or search.lower() in r[2].lower()]
-
-# Status Filter lagao
-if status_filter != "All":
-    rows = [r for r in rows if r[1] == status_filter]
-
-if rows:
-    st.table(rows)
+if not df.empty:
+    if search:
+        df = df[df['barge_name'].astype(str).str.contains(search, case=False, na=False) | df['current_location'].astype(str).str.contains(search, case=False, na=False)]
+    if status_filter != "All":
+        df = df[df['status'] == status_filter]
+    st.dataframe(df, use_container_width=True)
 else:
-    st.info("No records found for selected filters.")   
+    st.info("No records found. Please add a vessel status above.")
 
-# --- Download Report ---
+# --- Download ---
 st.subheader("Download Report")
-
-rows = get_all_records()
-
-if rows:
-    csv_text = "Barge Name,Status,Location,Date\n"
-    for r in rows:
-        csv_text += f"{r[0]},{r[1]},{r[2]},{r[3]}\n"
-
-    st.download_button(
-        label="Download Fleet Report as CSV",
-        data=csv_text,
-        file_name="fleet_report.csv",
-        mime="text/csv"
-    )
+df2 = get_all_records()
+if not df2.empty:
+    st.download_button("Download Fleet Report as CSV", data=df2.to_csv(index=False), file_name="fleet_report.csv", mime="text/csv")
 else:
-    st.info("No data to download yet.")    
+    st.info("No data to download yet.")
